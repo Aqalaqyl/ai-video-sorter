@@ -1,1 +1,73 @@
-# ai-video-sorter
+# Video Sorter
+
+Video Sorter is a small desktop program that finds videos by what they show, then moves the matches into a folder you choose.
+
+You type a description such as `cooking`, `soccer`, or `cats playing`. The program looks at frames from each video with a vision model running on your computer, lists the ones that match, and asks where those files should go.
+
+Your videos stay on this computer. They are not uploaded.
+
+## What you need
+
+- Python 3.10 or newer
+- ffmpeg and ffprobe on your `PATH`
+- Tk (included with the official Python installers on Windows and macOS; on Ubuntu install `python3-tk`)
+
+The first search downloads the vision model, about 350 MB, and saves it for next time.
+
+## Install
+
+On Linux or macOS:
+
+```bash
+chmod +x setup.sh
+./setup.sh
+```
+
+On Windows, from the project folder:
+
+```bat
+py -3 -m venv .venv
+.venv\Scripts\pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
+.venv\Scripts\pip install -r requirements.txt --upgrade-strategy only-if-needed
+```
+
+Install ffmpeg separately and make sure `ffmpeg` works in a terminal. On Ubuntu: `sudo apt install ffmpeg python3-tk`.
+
+## Start
+
+```bash
+.venv/bin/python -m video_sorter
+```
+
+On Windows: `.venv\Scripts\python -m video_sorter`
+
+## How to use it
+
+1. Choose the folder that contains your videos. Turn on **Include subfolders** if they are nested.
+2. Type what you want to find. Pick **The video is mostly about this**, or **This shows up at least once** if a short appearance is enough.
+3. Click **Find matching videos**. Close matches are checked for you. Click the Move column, or press Space, to change a row. Select a row to see a frame.
+4. Click **Move checked videos…** and choose the destination folder. The files leave their current folders. **Undo last move** puts that batch back.
+
+Searching the same folder again is much faster, because frames are remembered under your cache directory. **Tools → Clear saved frame data** forgets them.
+
+## What it can tell
+
+The model compares pictures with your description. It does well with things you can see: cooking, sports, animals, weddings, beaches, cars. It does not listen to speech or music, and it can miss a subject that only flashes by unless you choose the “at least once” option.
+
+Match words mean:
+
+- **Strong match** and **Possible match** are checked by default when they are close to the best result.
+- **Weak match** and **Unlikely** stay unchecked so you can look without moving them.
+- If nothing in the folder looks like your description, nothing is checked.
+
+## Tests
+
+```bash
+.venv/bin/python -m unittest discover -s tests -t . -v
+```
+
+To also run the check that uses the real vision model:
+
+```bash
+RUN_CLIP_TESTS=1 .venv/bin/python -m unittest tests.test_clip_match -v
+```
