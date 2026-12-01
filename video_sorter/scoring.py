@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
-# CLIP cosine similarity for ViT-B/32. A real match is usually above the
-# floor; unrelated frames land lower. These are absolute, not percents.
-STRONG_SCORE = 0.29
-POSSIBLE_SCORE = 0.25
-WEAK_SCORE = 0.22
+# CLIP cosine similarity for this model. Unrelated pictures land near the
+# floor and a clear match lands near the ceiling. The percentage shown in
+# the list is this range stretched from 0 to 100.
+PERCENT_FLOOR = 0.16
+PERCENT_CEILING = 0.34
+SUGGEST_FLOOR = 40
+SUGGEST_MARGIN = 15
 
 
 def aggregate_frame_scores(similarities: list[float], mode: str) -> float:
@@ -26,30 +28,29 @@ def aggregate_frame_scores(similarities: list[float], mode: str) -> float:
     return sum(strongest) / len(strongest)
 
 
+def match_percent(score: float) -> int:
+    """Map a similarity score to a percentage from 0 to 100."""
+    if score < 0:
+        return 0
+    span = PERCENT_CEILING - PERCENT_FLOOR
+    ratio = (score - PERCENT_FLOOR) / span
+    return max(0, min(100, int(round(ratio * 100))))
+
+
 def match_label(score: float) -> str:
-    if score >= STRONG_SCORE:
-        return "Strong match"
-    if score >= POSSIBLE_SCORE:
-        return "Possible match"
-    if score >= WEAK_SCORE:
-        return "Weak match"
-    return "Unlikely"
+    return f"{match_percent(score)}%"
 
 
-def selection_cutoff(scores: list[float]) -> float | None:
-    """Score at or above which a video is checked for moving.
+def suggested_percent(scores: list[float]) -> int | None:
+    """Percent at or above which a video is checked for moving.
 
     Nothing is checked when the best video is still below a real match.
-    Otherwise videos close to the best score are checked.
+    Otherwise videos close to the best percentage are checked.
     """
-    valid = [score for score in scores if score >= 0]
-    if not valid:
+    percents = [match_percent(score) for score in scores if score >= 0]
+    if not percents:
         return None
-    best = max(valid)
-    if best < WEAK_SCORE:
+    best = max(percents)
+    if best < SUGGEST_FLOOR:
         return None
-    if best > 0.4:
-        margin = best * 0.15
-    else:
-        margin = 0.05
-    return max(WEAK_SCORE, best - margin)
+    return max(SUGGEST_FLOOR, best - SUGGEST_MARGIN)

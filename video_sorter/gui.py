@@ -21,7 +21,8 @@ from video_sorter.cache import EmbeddingCache, file_identity
 from video_sorter.locations import embedding_db_path, model_cache_dir, settings_path
 from video_sorter.model import ClipMatcher, ModelError
 from video_sorter.organize import MoveResult, move_videos, undo_moves
-from video_sorter.scoring import selection_cutoff
+from video_sorter.media import PreviewReader
+from video_sorter.scoring import match_percent, suggested_percent
 from video_sorter.search import SearchCancelled, SearchResult, VideoMatch, search_videos
 
 logger = logging.getLogger(__name__)
@@ -40,6 +41,12 @@ HELP_TEXT = (
     "the beach, and so on. It does not listen to the audio, and a subject that "
     "only appears for a moment is easy to miss unless you choose "
     "“This shows up at least once”.\n\n"
+    "The Match column is a percentage. A higher number means the frames look "
+    "more like your description. Videos at 40% or above, and close to the best "
+    "result, are checked. If nothing reaches 40%, nothing is checked.\n\n"
+    "The preview plays every 5th frame with no sound, so you can see the video "
+    "without keeping every frame in memory. Click the preview, double-click a "
+    "row, or press Enter to open the file in your video player.\n\n"
     "The first search downloads the model (about 350 MB). Later searches reuse "
     "what was already read from each file.\n\n"
     "Check the videos you want, then choose the folder they should move to. "
@@ -82,6 +89,12 @@ class App(tk.Tk):
         self._empty_polls = 0
         self._preview_path: Path | None = None
         self.preview_photo: ImageTk.PhotoImage | None = None
+        self._preview_generation = 0
+        self._preview_stop = threading.Event()
+        self._preview_reader: PreviewReader | None = None
+        self._preview_thread: threading.Thread | None = None
+        self._preview_job: str | None = None
+        self._preview_queue: queue.Queue[bytes] = queue.Queue(maxsize=2)
 
         self._configure_style()
         self._build()
@@ -235,11 +248,11 @@ class App(tk.Tk):
             height=8,
         )
         self.tree.heading("move", text="Move")
-        self.tree.heading("match", text="Match")
+        self.tree.heading("match", text="Match %")
         self.tree.heading("file", text="File")
         self.tree.heading("folder", text="Current folder")
         self.tree.column("move", width=70, anchor="center", stretch=False)
-        self.tree.column("match", width=130, anchor="w", stretch=False)
+        self.tree.column("match", width=90, anchor="center", stretch=False)
         self.tree.column("file", width=260, anchor="w", stretch=True)
         self.tree.column("folder", width=240, anchor="w", stretch=True)
         self.tree.tag_configure("strong", background="#e5f6e8")
@@ -255,6 +268,7 @@ class App(tk.Tk):
         self.tree.bind("<Button-1>", self._on_tree_click)
         self.tree.bind("<space>", self._on_space)
         self.tree.bind("<Double-1>", self._on_double_click)
+        self.tree.bind("<Return>", self._on_open_key)
 
         preview = ttk.Frame(body, style="Card.TFrame", padding=12)
         preview.grid(row=0, column=1, sticky="ns", padx=(12, 0))
@@ -263,10 +277,19 @@ class App(tk.Tk):
             row=0, column=0, sticky="w"
         )
         self.preview_photo = self._preview_canvas(None)
-        self.preview_image = tk.Label(preview, image=self.preview_photo, bg=PANEL, bd=0)
+        self.preview_image = tk.Label(preview, image=self.preview_photo, bg=PANEL, bd=0, cursor="arrow")
         self.preview_image.grid(row=1, column=0, sticky="w", pady=(8, 0))
+        self.preview_image.bind("<Button-1>", self._on_preview_click)
+        ttk.Label(
+            preview,
+            text="Silent, every 5th frame. Click to open.",
+            style="Card.TLabel",
+            foreground=MUTED,
+            wraplength=280,
+            justify="left",
+        ).grid(row=2, column=0, sticky="w", pady=(6, 0))
         self.preview_title = ttk.Label(preview, text="", style="Card.TLabel", wraplength=250, justify="left")
-        self.preview_title.grid(row=2, column=0, sticky="w", pady=(8, 0))
+        self.preview_title.grid(row=3, column=0, sticky="w", pady=(8, 0))
         self.preview_detail = ttk.Label(
             preview,
             text="",
@@ -275,15 +298,23 @@ class App(tk.Tk):
             wraplength=250,
             justify="left",
         )
-        self.preview_detail.grid(row=3, column=0, sticky="w", pady=(4, 0))
-        self.open_button = ttk.Button(preview, text="Open video", command=self.open_selected_video, state="disabled")
-        self.open_button.grid(row=4, column=0, sticky="w", pady=(10, 0))
+        self.preview_detail.grid(row=4, column=0, sticky="w", pady=(4, 0))
+        self.open_button = ttk.Button(
+            preview,
+            text="Open video",
+            style="Accent.TButton",
+            command=self.open_selected_video,
+            state="disabled",
+        )
+        self.open_button.grid(row=5, column=0, sticky="ew", pady=(10, 0))
 
         footer = ttk.Frame(self, padding=(20, 10, 20, 16))
         footer.grid(row=7, column=0, sticky="ew")
         ttk.Button(footer, text="Check suggested", command=self._check_suggested).grid(row=0, column=0, padx=(0, 6))
         ttk.Button(footer, text="Check all", command=lambda: self._set_all(True)).grid(row=0, column=1, padx=(0, 6))
-        ttk.Button(footer, text="Check none", command=lambda: self._set_all(False)).grid(row=0, column=2, padx=(0, 16))
+        ttk.Button(footer, text="Check none", command=lambda: self._set_all(False)).grid(row=0, column=2, padx=(0, 8))
+        self.footer_open_button = ttk.Button(footer, text="Open video", command=self.open_selected_video, state="disabled")
+        self.footer_open_button.grid(row=0, column=3, padx=(0, 12))
         self.move_button = ttk.Button(
             footer,
             text="Move checked videos…",
@@ -291,14 +322,15 @@ class App(tk.Tk):
             command=self.move_checked,
             state="disabled",
         )
-        self.move_button.grid(row=0, column=3, padx=(0, 8))
+        self.move_button.grid(row=0, column=4, padx=(0, 8))
         self.undo_button = ttk.Button(footer, text="Undo last move", command=self.undo_last_move, state="disabled")
-        self.undo_button.grid(row=0, column=4)
-        ttk.Label(footer, textvariable=self.checked_var, style="Sub.TLabel").grid(row=0, column=5, padx=(16, 0))
+        self.undo_button.grid(row=0, column=5)
+        ttk.Label(footer, textvariable=self.checked_var, style="Sub.TLabel").grid(row=0, column=6, padx=(16, 0))
 
         menu = tk.Menu(self)
         file_menu = tk.Menu(menu, tearoff=0)
         file_menu.add_command(label="Choose folder…", command=self.browse_folder)
+        file_menu.add_command(label="Open selected video", command=self.open_selected_video)
         file_menu.add_separator()
         file_menu.add_command(label="Quit", command=self._on_close)
         menu.add_cascade(label="File", menu=file_menu)
@@ -376,9 +408,9 @@ class App(tk.Tk):
             self.status_var.set("No videos found in that folder.")
             self._update_checked_label()
             return
-        cutoff = selection_cutoff([match.score for match in result.matches])
+        cutoff = suggested_percent([match.score for match in result.matches])
         for match in result.matches:
-            checked = cutoff is not None and match.error is None and match.score >= cutoff
+            checked = cutoff is not None and match.error is None and match_percent(match.score) >= cutoff
             self._insert_match(match, checked)
         children = self.tree.get_children()
         if children:
@@ -637,12 +669,12 @@ class App(tk.Tk):
     def _check_suggested(self) -> None:
         if self.result is None:
             return
-        cutoff = selection_cutoff([match.score for match in self.result.matches])
+        cutoff = suggested_percent([match.score for match in self.result.matches])
         for match in self.result.matches:
             iid = file_identity(match.path)
             if not self.tree.exists(iid):
                 continue
-            yes = cutoff is not None and match.error is None and match.score >= cutoff
+            yes = cutoff is not None and match.error is None and match_percent(match.score) >= cutoff
             self.tree.set(iid, "move", "Yes" if yes else "No")
         self._update_checked_label()
 
@@ -696,31 +728,37 @@ class App(tk.Tk):
             self._toggle(row)
         return "break"
 
-    def _on_double_click(self, event) -> None:
-        if self.tree.identify_column(event.x) == "#1":
-            return
+    def _on_double_click(self, _event=None) -> None:
         self.open_selected_video()
 
+    def _on_open_key(self, _event=None):
+        self.open_selected_video()
+        return "break"
+
+    def _on_preview_click(self, _event=None) -> None:
+        if self._preview_path is not None:
+            self.open_selected_video()
+
     def _preview_canvas(self, image: Image.Image | None) -> ImageTk.PhotoImage:
-        canvas = Image.new("RGB", (320, 200), PANEL)
+        canvas = Image.new("RGB", (300, 130), PANEL)
         drawing = ImageDraw.Draw(canvas)
         if image is None:
             drawing.multiline_text(
-                (28, 78),
-                "Select a video to see\na frame from it.",
+                (24, 48),
+                "Select a video to preview it.",
                 fill=MUTED,
-                spacing=6,
             )
         else:
             frame = image.convert("RGB")
-            frame.thumbnail((320, 200), Image.Resampling.LANCZOS)
-            x = (320 - frame.width) // 2
-            y = (200 - frame.height) // 2
+            frame.thumbnail((300, 130), Image.Resampling.LANCZOS)
+            x = (300 - frame.width) // 2
+            y = (130 - frame.height) // 2
             canvas.paste(frame, (x, y))
-        drawing.rectangle((0, 0, 319, 199), outline="#d9dee7")
+        drawing.rectangle((0, 0, 299, 129), outline="#d9dee7")
         return ImageTk.PhotoImage(canvas)
 
     def _show_preview(self, match: VideoMatch | None) -> None:
+        self._stop_preview()
         picture = None
         if match is not None and match.thumbnail:
             with Image.open(io.BytesIO(match.thumbnail)) as image:
@@ -732,12 +770,75 @@ class App(tk.Tk):
             self.preview_title.configure(text="")
             self.preview_detail.configure(text="")
             self.open_button.configure(state="disabled")
+            self.footer_open_button.configure(state="disabled")
+            self.preview_image.configure(cursor="arrow")
             self._preview_path = None
             return
         self.preview_title.configure(text=match.path.name)
         self.preview_detail.configure(text=_detail_text(match))
-        self.open_button.configure(state="normal" if match.path.exists() else "disabled")
+        can_open = match.path.is_file()
+        self.open_button.configure(state="normal" if can_open else "disabled")
+        self.footer_open_button.configure(state="normal" if can_open else "disabled")
+        self.preview_image.configure(cursor="hand2" if can_open else "arrow")
         self._preview_path = match.path
+        if can_open and match.error is None:
+            self._start_preview(match.path)
+
+    def _start_preview(self, path: Path) -> None:
+        generation = self._preview_generation
+        self._preview_stop = threading.Event()
+        self._preview_queue = queue.Queue(maxsize=2)
+        reader = PreviewReader(path)
+        self._preview_reader = reader
+        thread = threading.Thread(
+            target=_read_preview_frames,
+            args=(reader, self._preview_stop, self._preview_queue),
+            daemon=True,
+        )
+        self._preview_thread = thread
+        thread.start()
+        self._preview_job = self.after(160, self._advance_preview, generation)
+
+    def _advance_preview(self, generation: int) -> None:
+        self._preview_job = None
+        if generation != self._preview_generation:
+            return
+        try:
+            jpeg = self._preview_queue.get_nowait()
+        except queue.Empty:
+            jpeg = None
+        if jpeg is not None:
+            self._show_jpeg(jpeg)
+        self._preview_job = self.after(160, self._advance_preview, generation)
+
+    def _show_jpeg(self, jpeg: bytes) -> None:
+        try:
+            with Image.open(io.BytesIO(jpeg)) as image:
+                picture = image.convert("RGB")
+                picture.load()
+        except (OSError, ValueError):
+            return
+        self.preview_photo = self._preview_canvas(picture)
+        self.preview_image.configure(image=self.preview_photo)
+
+    def _stop_preview(self) -> None:
+        self._preview_generation += 1
+        self._preview_stop.set()
+        reader = self._preview_reader
+        self._preview_reader = None
+        if reader is not None:
+            reader.close()
+        thread = self._preview_thread
+        self._preview_thread = None
+        if thread is not None and thread.is_alive() and thread is not threading.current_thread():
+            thread.join(timeout=2)
+        job = self._preview_job
+        self._preview_job = None
+        if job is not None:
+            try:
+                self.after_cancel(job)
+            except tk.TclError:
+                pass
 
     def _set_busy(self, busy: bool) -> None:
         state = "disabled" if busy else "normal"
@@ -807,21 +908,46 @@ class App(tk.Tk):
         self.cancel_event.set()
         self.destroy()
 
+    def destroy(self) -> None:
+        try:
+            self._stop_preview()
+        except Exception:
+            logger.warning("Could not stop the preview", exc_info=True)
+        super().destroy()
+
 
 def _tag_for(match: VideoMatch) -> str:
     if match.error:
         return "error"
-    return {
-        "Strong match": "strong",
-        "Possible match": "possible",
-        "Weak match": "weak",
-    }.get(match.label, "unlikely")
+    percent = match_percent(match.score)
+    if percent >= 70:
+        return "strong"
+    if percent >= 50:
+        return "possible"
+    if percent >= 40:
+        return "weak"
+    return "unlikely"
 
 
 def _detail_text(match: VideoMatch) -> str:
     if match.error:
         return f"Could not read this file.\n{match.error}"
-    return f"{match.label}\n{match.path.parent}"
+    return f"{match.label} match\n{match.path.parent}"
+
+
+def _read_preview_frames(reader: PreviewReader, stop: threading.Event, frames: queue.Queue[bytes]) -> None:
+    try:
+        for jpeg in reader.frames(stop):
+            if stop.is_set():
+                return
+            while not stop.is_set():
+                try:
+                    frames.put(jpeg, timeout=0.2)
+                    break
+                except queue.Full:
+                    continue
+    except Exception:
+        logger.warning("Could not play a preview", exc_info=True)
 
 
 def open_with_system(path: Path) -> None:

@@ -5,7 +5,7 @@ from pathlib import Path
 from tests.test_media import make_color_video
 from tests.test_search import ColorEmbedder
 from video_sorter.cache import EmbeddingCache
-from video_sorter.scoring import selection_cutoff
+from video_sorter.scoring import suggested_percent
 from video_sorter.search import search_videos
 
 
@@ -49,8 +49,14 @@ class GuiTests(unittest.TestCase):
                 }
                 self.assertEqual(rows["red.mp4"], "Yes")
                 self.assertEqual(rows["blue.mp4"], "No")
+                percents = {
+                    app.tree.set(iid, "file"): app.tree.set(iid, "match")
+                    for iid in app.tree.get_children()
+                }
+                self.assertTrue(percents["red.mp4"].endswith("%"))
+                self.assertGreater(int(percents["red.mp4"].rstrip("%")), int(percents["blue.mp4"].rstrip("%")))
                 self.assertIn("red.mp4", app.preview_title.cget("text"))
-                cutoff = selection_cutoff([match.score for match in result.matches])
+                cutoff = suggested_percent([match.score for match in result.matches])
                 self.assertIsNotNone(cutoff)
 
                 destination = folder / "keep"

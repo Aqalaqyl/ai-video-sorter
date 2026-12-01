@@ -3,7 +3,8 @@ import unittest
 from video_sorter.scoring import (
     aggregate_frame_scores,
     match_label,
-    selection_cutoff,
+    match_percent,
+    suggested_percent,
 )
 
 
@@ -23,29 +24,30 @@ class ScoringTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             aggregate_frame_scores([0.2], "sometimes")
 
-    def test_labels_follow_the_score(self):
-        self.assertEqual(match_label(0.31), "Strong match")
-        self.assertEqual(match_label(0.26), "Possible match")
-        self.assertEqual(match_label(0.23), "Weak match")
-        self.assertEqual(match_label(0.10), "Unlikely")
+    def test_percentages_rise_with_the_score(self):
+        self.assertEqual(match_percent(0.0), 0)
+        self.assertEqual(match_percent(1.0), 100)
+        self.assertGreaterEqual(match_percent(0.31), 70)
+        self.assertLessEqual(match_percent(0.16), 5)
+        self.assertEqual(match_label(0.31), f"{match_percent(0.31)}%")
 
     def test_close_matches_are_selected_and_weak_ones_are_not(self):
-        cutoff = selection_cutoff([0.31, 0.29, 0.18])
+        cutoff = suggested_percent([0.31, 0.29, 0.18])
         self.assertIsNotNone(cutoff)
         assert cutoff is not None
-        self.assertGreaterEqual(0.29, cutoff)
-        self.assertLess(0.18, cutoff)
+        self.assertGreaterEqual(match_percent(0.29), cutoff)
+        self.assertLess(match_percent(0.18), cutoff)
 
     def test_nothing_is_selected_when_nothing_matches(self):
-        self.assertIsNone(selection_cutoff([0.20, 0.19]))
-        self.assertIsNone(selection_cutoff([]))
+        self.assertIsNone(suggested_percent([0.20, 0.19]))
+        self.assertIsNone(suggested_percent([]))
 
     def test_a_perfect_score_does_not_select_an_unrelated_video(self):
-        cutoff = selection_cutoff([1.0, 0.0])
+        cutoff = suggested_percent([1.0, 0.0])
         self.assertIsNotNone(cutoff)
         assert cutoff is not None
-        self.assertGreaterEqual(1.0, cutoff)
-        self.assertLess(0.0, cutoff)
+        self.assertGreaterEqual(match_percent(1.0), cutoff)
+        self.assertLess(match_percent(0.0), cutoff)
 
 
 if __name__ == "__main__":

@@ -45,8 +45,8 @@ On Windows: `.venv\Scripts\python -m video_sorter`
 
 1. Choose the folder that contains your videos. Turn on **Include subfolders** if they are nested.
 2. Type what you want to find. Pick **The video is mostly about this**, or **This shows up at least once** if a short appearance is enough.
-3. Click **Find matching videos**. Close matches are checked for you. Click the Move column, or press Space, to change a row. Select a row to see a frame.
-4. Click **Move checked videos…** and choose the destination folder. The files leave their current folders. **Undo last move** puts that batch back.
+3. Click **Find matching videos**. The **Match %** column shows how close each video is. Close matches are checked for you. Click the Move column, or press Space, to change a row. Selecting a row plays a silent preview of every 5th frame.
+4. To watch a video normally, click the preview, double-click its row, or press Enter. Then click **Move checked videos…** and choose the destination folder. The files leave their current folders. **Undo last move** puts that batch back.
 
 Searching the same folder again is much faster, because frames are remembered under your cache directory. **Tools → Clear saved frame data** forgets them.
 
@@ -54,11 +54,13 @@ Searching the same folder again is much faster, because frames are remembered un
 
 The model compares pictures with your description. It does well with things you can see: cooking, sports, animals, weddings, beaches, cars. It does not listen to speech or music, and it can miss a subject that only flashes by unless you choose the “at least once” option.
 
-Match words mean:
+The **Match %** column runs from 0% to 100%. A higher percent means the frames look more like your description.
 
-- **Strong match** and **Possible match** are checked by default when they are close to the best result.
-- **Weak match** and **Unlikely** stay unchecked so you can look without moving them.
-- If nothing in the folder looks like your description, nothing is checked.
+- Videos at 40% or more, and close to the best result, are checked.
+- Lower percentages stay unchecked so you can look without moving them.
+- If the best video is under 40%, nothing is checked.
+
+The preview has no sound. It shows every 5th frame so a long video does not have to be loaded all at once. Open the file when you want to hear it or watch every frame.
 
 ## Tests
 

@@ -7,6 +7,7 @@ from PIL import Image
 
 from tests.test_media import make_color_video
 from video_sorter.cache import EmbeddingCache
+from video_sorter.scoring import match_percent
 from video_sorter.search import search_videos
 
 
@@ -62,8 +63,9 @@ class SearchTests(unittest.TestCase):
             self.assertEqual(result.matches[0].path.name, "also-red.mp4")
             by_name = {match.path.name: match for match in result.matches}
             self.assertGreater(by_name["red.mp4"].score, by_name["blue.mp4"].score)
-            self.assertEqual(by_name["red.mp4"].label, "Strong match")
-            self.assertEqual(by_name["blue.mp4"].label, "Unlikely")
+            self.assertGreaterEqual(match_percent(by_name["red.mp4"].score), 80)
+            self.assertLessEqual(match_percent(by_name["blue.mp4"].score), 20)
+            self.assertEqual(by_name["red.mp4"].label, f"{match_percent(by_name['red.mp4'].score)}%")
             self.assertIsNotNone(by_name["red.mp4"].thumbnail)
             calls_after_first = embedder.image_calls
 

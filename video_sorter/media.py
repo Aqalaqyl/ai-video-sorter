@@ -7,6 +7,8 @@ import logging
 import math
 import os
 import subprocess
+import threading
+from collections.abc import Iterator
 from pathlib import Path
 
 from PIL import Image
@@ -30,6 +32,8 @@ VIDEO_EXTENSIONS = {
 }
 
 DEFAULT_FRAME_COUNT = 6
+PREVIEW_STRIDE = 5
+PREVIEW_WIDTH = 320
 
 
 class MediaError(Exception):
@@ -185,6 +189,121 @@ def extract_frames(path: Path, count: int = DEFAULT_FRAME_COUNT) -> list[Image.I
         raise MediaError(last_error)
     usable = [frame for frame in frames if frame_is_usable(frame)]
     return usable or frames
+
+
+def _read_chunks(stream, size: int = 65536):
+    while True:
+        chunk = stream.read(size)
+        if not chunk:
+            break
+        yield chunk
+
+
+def iter_jpeg_bytes(chunks) -> Iterator[bytes]:
+    """Split a stream of bytes into complete JPEG images."""
+    buffer = bytearray()
+    for chunk in chunks:
+        if not chunk:
+            continue
+        buffer.extend(chunk)
+        while True:
+            start = buffer.find(b"\xff\xd8")
+            if start < 0:
+                if len(buffer) > 1:
+                    del buffer[:-1]
+                break
+            end = buffer.find(b"\xff\xd9", start + 2)
+            if end < 0:
+                if start:
+                    del buffer[:start]
+                break
+            yield bytes(buffer[start : end + 2])
+            del buffer[: end + 2]
+        if len(buffer) > 8 * 1024 * 1024:
+            start = buffer.rfind(b"\xff\xd8")
+            buffer = buffer[start:] if start >= 0 else bytearray()
+
+
+class PreviewReader:
+    """Stream every 5th frame of a video as a small JPEG, with no audio.
+
+    Only the frame being read is kept. The caller decides how many to hold.
+    """
+
+    def __init__(self, path: Path, stride: int = PREVIEW_STRIDE) -> None:
+        self.path = path
+        self.stride = max(1, stride)
+        self._proc: subprocess.Popen[bytes] | None = None
+        self._lock = threading.Lock()
+
+    def frames(self, stop: threading.Event) -> Iterator[bytes]:
+        while not stop.is_set():
+            produced = 0
+            process = self._open()
+            try:
+                assert process.stdout is not None
+                for frame in iter_jpeg_bytes(_read_chunks(process.stdout)):
+                    if stop.is_set():
+                        return
+                    produced += 1
+                    yield frame
+            finally:
+                self._finish(process)
+            if produced == 0 or stop.is_set():
+                return
+
+    def close(self) -> None:
+        with self._lock:
+            process = self._proc
+        if process is not None and process.poll() is None:
+            process.terminate()
+            try:
+                process.wait(timeout=1)
+            except subprocess.TimeoutExpired:
+                process.kill()
+
+    def _open(self) -> subprocess.Popen[bytes]:
+        stride = self.stride
+        process = subprocess.Popen(
+            [
+                "ffmpeg",
+                "-nostdin",
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-i",
+                str(self.path),
+                "-an",
+                "-sn",
+                "-vf",
+                f"select=not(mod(n\\,{stride})),scale={PREVIEW_WIDTH}:-2",
+                "-fps_mode",
+                "vfr",
+                "-f",
+                "image2pipe",
+                "-vcodec",
+                "mjpeg",
+                "pipe:1",
+            ],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+        )
+        with self._lock:
+            self._proc = process
+        return process
+
+    def _finish(self, process: subprocess.Popen[bytes]) -> None:
+        if process.poll() is None:
+            process.terminate()
+            try:
+                process.wait(timeout=1)
+            except subprocess.TimeoutExpired:
+                process.kill()
+        if process.stdout is not None:
+            process.stdout.close()
+        with self._lock:
+            if self._proc is process:
+                self._proc = None
 
 
 def thumbnail_jpeg(image: Image.Image, width: int = 480) -> bytes:
