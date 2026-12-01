@@ -1,0 +1,12 @@
+# Install PyTorch from the CPU index first. See setup.sh.
+# open-clip-torch would otherwise try to replace it with a different build.
+ftfy
+regex
+tqdm
+huggingface_hub
+safetensors
+timm>=1.0.30
+tiktoken
+open-clip-torch==4.2.2
+numpy>=1.26
+pillow>=10
