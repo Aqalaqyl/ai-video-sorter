@@ -30,7 +30,7 @@ class CacheTests(unittest.TestCase):
             cache.put(video, 2, unpack_frames(pack_frames(embeddings, [b"jpg"])) or _fail())
             self.assertIsNotNone(cache.get(video, 2))
             self.assertIsNone(cache.get(video, 4))
-            video.write_bytes(b"changed!")
+            video.write_bytes(b"changed-bytes")
             self.assertIsNone(cache.get(video, 2))
 
     def test_relocate_keeps_the_embedding_with_the_file(self):
@@ -52,6 +52,73 @@ class CacheTests(unittest.TestCase):
             assert restored is not None
             self.assertTrue(np.allclose(restored.embeddings, embeddings))
             self.assertIsNone(cache.get(source, 1))
+            cache.close()
+
+    def test_different_models_keep_separate_frames(self):
+        with tempfile.TemporaryDirectory() as raw:
+            folder = Path(raw)
+            video = folder / "clip.mp4"
+            video.write_bytes(b"video-bytes")
+            cache = EmbeddingCache(folder / "embeddings.sqlite")
+            first = unpack_frames(pack_frames(np.array([[1.0, 0.0]], dtype=np.float32), [b"a"]))
+            second = unpack_frames(pack_frames(np.array([[0.0, 1.0]], dtype=np.float32), [b"b"]))
+            assert first is not None and second is not None
+            cache.put(video, 1, first, "model-a")
+            cache.put(video, 1, second, "model-b")
+            restored = cache.get(video, 1, "model-a")
+            assert restored is not None
+            self.assertTrue(np.allclose(restored.embeddings, first.embeddings))
+            self.assertIsNone(cache.get(video, 1, "model-c"))
+            cache.close()
+
+    def test_an_older_cache_stays_with_the_default_model(self):
+        import sqlite3
+
+        from video_sorter.cache import file_identity
+        from video_sorter.model import DEFAULT_MODEL_ID
+
+        with tempfile.TemporaryDirectory() as raw:
+            folder = Path(raw)
+            video = folder / "clip.mp4"
+            video.write_bytes(b"video-bytes")
+            database = folder / "embeddings.sqlite"
+            connection = sqlite3.connect(database)
+            connection.execute(
+                """
+                CREATE TABLE embeddings (
+                    path TEXT NOT NULL,
+                    frame_count INTEGER NOT NULL,
+                    version INTEGER NOT NULL,
+                    mtime_ns INTEGER NOT NULL,
+                    size INTEGER NOT NULL,
+                    data BLOB NOT NULL,
+                    PRIMARY KEY (path, frame_count, version)
+                )
+                """
+            )
+            stat = video.stat()
+            cached = unpack_frames(pack_frames(np.array([[0.5, 0.5]], dtype=np.float32), [b"old"]))
+            assert cached is not None
+            connection.execute(
+                """
+                INSERT INTO embeddings (path, frame_count, version, mtime_ns, size, data)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    file_identity(video),
+                    1,
+                    1,
+                    int(stat.st_mtime_ns),
+                    stat.st_size,
+                    pack_frames(cached.embeddings, cached.thumbnails),
+                ),
+            )
+            connection.commit()
+            connection.close()
+            cache = EmbeddingCache(database)
+            restored = cache.get(video, 1, DEFAULT_MODEL_ID)
+            self.assertIsNotNone(restored)
+            self.assertIsNone(cache.get(video, 1, "ViT-L-14/openai"))
             cache.close()
 
 

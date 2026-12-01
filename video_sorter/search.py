@@ -83,8 +83,14 @@ def search_videos(
 
     if cancelled():
         raise SearchCancelled()
-    report(0, 0, "Loading the vision model. The first search downloads it (about 350 MB).")
+    model_name = getattr(embedder, "label", None) or "the vision model"
+    report(
+        0,
+        0,
+        f"Loading {model_name}. The first time you use a model, it is downloaded and kept on this computer.",
+    )
     embedder.ensure_loaded()
+    model_id = str(getattr(embedder, "model_id", "") or "")
     text_embedding = np.asarray(embedder.embed_query(text), dtype=np.float32)
     text_embedding = text_embedding / max(float(np.linalg.norm(text_embedding)), 1e-8)
 
@@ -96,7 +102,7 @@ def search_videos(
         report(index - 1, total, f"Reading {index} of {total}: {path.name}")
         try:
             matches.append(
-                _score_video(path, text_embedding, embedder, cache, mode, frame_count)
+                _score_video(path, text_embedding, embedder, cache, mode, frame_count, model_id)
             )
         except ModelError:
             raise
@@ -117,8 +123,9 @@ def _score_video(
     cache: EmbeddingCache,
     mode: str,
     frame_count: int,
+    model_id: str,
 ) -> VideoMatch:
-    cached = cache.get(path, frame_count)
+    cached = cache.get(path, frame_count, model_id)
     if cached is not None and (cached.embeddings.ndim != 2 or cached.embeddings.shape[0] == 0):
         cached = None
     if cached is None:
@@ -130,7 +137,7 @@ def _score_video(
         thumbnails = [thumbnail_jpeg(frame) for frame in frames]
         cached = CachedFrames(embeddings=embeddings, thumbnails=thumbnails)
         try:
-            cache.put(path, frame_count, cached)
+            cache.put(path, frame_count, cached, model_id)
         except OSError:
             logger.warning("Could not cache embeddings for %s", path, exc_info=True)
     similarities = cached.embeddings @ text_embedding
