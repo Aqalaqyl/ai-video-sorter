@@ -48,6 +48,14 @@ On Windows: `.venv\Scripts\python -m video_sorter`
 3. Click **Find matching videos**. The **Match %** column shows how close each video is. Close matches are checked for you. Click the Move column, or press Space, to change a row. Selecting a row plays a silent preview of every 5th frame.
 4. To watch a video normally, click the preview, double-click its row, or press Enter. Then click **Move checked videos…** and choose the destination folder. The files leave their current folders. **Undo last move** puts that batch back.
 
+The **Vision model** list starts on CLIP ViT-B/32. Pick another listed model, or choose **Custom…** and type any of these:
+
+- An OpenCLIP model and its weights tag, such as `ViT-L-14` and `openai`
+- A Hugging Face model, such as `hf-hub:owner/name`
+- A local model folder, using **Browse…** next to Model, or a weight file using **Browse…** next to Weights
+
+The first time you use a model, it is downloaded and kept on this computer. Saved frames belong to the model that read them, so switching models reads the videos again. The percentage scale is tuned for the default CLIP model. Another model still ranks the videos, but the numbers can sit higher or lower.
+
 Searching the same folder again is much faster, because frames are remembered under your cache directory. **Tools → Clear saved frame data** forgets them.
 
 ## What it can tell

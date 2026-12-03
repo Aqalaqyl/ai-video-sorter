@@ -19,7 +19,13 @@ from PIL import Image, ImageDraw, ImageTk
 
 from video_sorter.cache import EmbeddingCache, file_identity
 from video_sorter.locations import embedding_db_path, model_cache_dir, settings_path
-from video_sorter.model import ClipMatcher, ModelError
+from video_sorter.model import (
+    CUSTOM_MODEL,
+    PRESETS,
+    ClipMatcher,
+    ModelError,
+    resolve_model,
+)
 from video_sorter.organize import MoveResult, move_videos, undo_moves
 from video_sorter.media import PreviewReader
 from video_sorter.scoring import match_percent, suggested_percent
@@ -36,7 +42,9 @@ ACCENT = "#0b6e4f"
 HELP_TEXT = (
     "Video Sorter looks at several frames from each video and compares them "
     "with the description you type. A vision model (CLIP) runs on this computer. "
-    "Your videos are not uploaded.\n\n"
+    "Your videos are not uploaded. Pick a vision model, or choose Custom and "
+    "type any OpenCLIP model, a Hugging Face id such as hf-hub:owner/name, "
+    "or browse to a folder of model files.\n\n"
     "It can tell visible subjects apart: cooking, sports, animals, weddings, "
     "the beach, and so on. It does not listen to the audio, and a subject that "
     "only appears for a moment is easy to miss unless you choose "
@@ -47,8 +55,10 @@ HELP_TEXT = (
     "The preview plays every 5th frame with no sound, so you can see the video "
     "without keeping every frame in memory. Click the preview, double-click a "
     "row, or press Enter to open the file in your video player.\n\n"
-    "The first search downloads the model (about 350 MB). Later searches reuse "
-    "what was already read from each file.\n\n"
+    "The percentage scale is tuned for the default CLIP model. Another model "
+    "still ranks the videos, but the numbers can sit higher or lower.\n\n"
+    "The first time you use a model, it is downloaded and kept on this computer. "
+    "Later searches reuse what was already read from each file for that model.\n\n"
     "Check the videos you want, then choose the folder they should move to. "
     "Undo puts the last batch back."
 )
@@ -63,11 +73,12 @@ class App(tk.Tk):
     ) -> None:
         super().__init__()
         self.title("Video Sorter")
-        self.geometry("1120x860")
-        self.minsize(980, 760)
+        self.geometry("1120x920")
+        self.minsize(980, 800)
         self.configure(bg=BACKGROUND)
 
         self.embedder = embedder if embedder is not None else ClipMatcher(model_cache_dir())
+        self._fixed_embedder = embedder
         self.cache = cache if cache is not None else EmbeddingCache(embedding_db_path())
         self.settings_file = settings_file if settings_file is not None else settings_path()
 
@@ -75,6 +86,9 @@ class App(tk.Tk):
         self.query_var = tk.StringVar()
         self.recursive_var = tk.BooleanVar(value=True)
         self.mode_var = tk.StringVar(value="mostly")
+        self.model_var = tk.StringVar(value=PRESETS[0].label)
+        self.custom_model_var = tk.StringVar()
+        self.custom_weights_var = tk.StringVar()
         self.status_var = tk.StringVar(value="Choose a folder and describe the videos you want.")
         self.checked_var = tk.StringVar(value="0 checked of 0")
 
@@ -204,6 +218,40 @@ class App(tk.Tk):
         mostly.grid(row=0, column=0, sticky="w")
         once.grid(row=0, column=1, sticky="w", padx=(16, 0))
         self.mode_radios = (mostly, once)
+
+        model_row = ttk.Frame(step_two)
+        model_row.grid(row=4, column=0, sticky="ew", pady=(10, 0))
+        ttk.Label(model_row, text="Vision model").grid(row=0, column=0, sticky="w")
+        self.model_combo = ttk.Combobox(
+            model_row,
+            textvariable=self.model_var,
+            values=[preset.label for preset in PRESETS] + [CUSTOM_MODEL],
+            state="readonly",
+            width=42,
+        )
+        self.model_combo.grid(row=0, column=1, sticky="w", padx=(8, 0))
+        self.model_combo.bind("<<ComboboxSelected>>", self._on_model_selected)
+
+        self.custom_row = ttk.Frame(step_two)
+        self.custom_row.grid(row=5, column=0, sticky="ew", pady=(6, 0))
+        self.custom_row.columnconfigure(1, weight=1)
+        self.custom_row.columnconfigure(4, weight=1)
+        ttk.Label(self.custom_row, text="Model").grid(row=0, column=0, sticky="w")
+        self.custom_model_entry = ttk.Entry(self.custom_row, textvariable=self.custom_model_var)
+        self.custom_model_entry.grid(row=0, column=1, sticky="ew", padx=(8, 8))
+        self.model_folder_button = ttk.Button(self.custom_row, text="Browse…", command=self._browse_model_folder)
+        self.model_folder_button.grid(row=0, column=2, sticky="w", padx=(0, 12))
+        ttk.Label(self.custom_row, text="Weights").grid(row=0, column=3, sticky="w")
+        self.custom_weights_entry = ttk.Entry(self.custom_row, textvariable=self.custom_weights_var)
+        self.custom_weights_entry.grid(row=0, column=4, sticky="ew", padx=(8, 8))
+        self.weights_button = ttk.Button(self.custom_row, text="Browse…", command=self._browse_weights)
+        self.weights_button.grid(row=0, column=5, sticky="e")
+        ttk.Label(
+            self.custom_row,
+            text="Browse to a model folder, or type ViT-L-14 and openai, or hf-hub:owner/name.",
+            style="Hint.TLabel",
+        ).grid(row=1, column=0, columnspan=6, sticky="w", pady=(4, 0))
+        self.custom_row.grid_remove()
 
         actions = ttk.Frame(self, padding=(20, 12, 20, 0))
         actions.grid(row=3, column=0, sticky="ew")
@@ -380,6 +428,11 @@ class App(tk.Tk):
         if mode not in {"mostly", "once"}:
             mode = "mostly"
             self.mode_var.set(mode)
+        try:
+            self._prepare_embedder()
+        except ModelError as error:
+            messagebox.showerror("Vision model", str(error), parent=self)
+            return
         self._save_settings()
         self._clear_results()
         self.searching = True
@@ -842,8 +895,19 @@ class App(tk.Tk):
 
     def _set_busy(self, busy: bool) -> None:
         state = "disabled" if busy else "normal"
-        for widget in (self.folder_entry, self.browse_button, self.query_entry, self.find_button, self.recursive_check):
+        for widget in (
+            self.folder_entry,
+            self.browse_button,
+            self.query_entry,
+            self.find_button,
+            self.recursive_check,
+            self.custom_model_entry,
+            self.model_folder_button,
+            self.custom_weights_entry,
+            self.weights_button,
+        ):
             widget.configure(state=state)
+        self.model_combo.configure(state="disabled" if busy else "readonly")
         for radio in self.mode_radios:
             radio.configure(state=state)
         self.cancel_button.configure(state="normal" if busy else "disabled")
@@ -871,6 +935,16 @@ class App(tk.Tk):
         mode = data.get("mode")
         if mode in {"mostly", "once"}:
             self.mode_var.set(mode)
+        model = data.get("model")
+        if isinstance(model, str) and model in {preset.label for preset in PRESETS} | {CUSTOM_MODEL}:
+            self.model_var.set(model)
+        custom_model = data.get("custom_model")
+        if isinstance(custom_model, str):
+            self.custom_model_var.set(custom_model)
+        custom_weights = data.get("custom_weights")
+        if isinstance(custom_weights, str):
+            self.custom_weights_var.set(custom_weights)
+        self._toggle_custom_model()
         destination = data.get("destination")
         if isinstance(destination, str):
             self.last_destination = destination
@@ -881,6 +955,9 @@ class App(tk.Tk):
             "query": self.query_var.get().strip(),
             "recursive": bool(self.recursive_var.get()),
             "mode": self.mode_var.get(),
+            "model": self.model_var.get(),
+            "custom_model": self.custom_model_var.get().strip(),
+            "custom_weights": self.custom_weights_var.get().strip(),
             "destination": self.last_destination,
         }
         try:
@@ -900,6 +977,64 @@ class App(tk.Tk):
             return
         self.cache.clear()
         self.status_var.set("Cleared the saved frame data. The next search will read the videos again.")
+
+    def _on_model_selected(self, _event=None) -> None:
+        self._toggle_custom_model()
+
+    def _toggle_custom_model(self) -> None:
+        if self.model_var.get() == CUSTOM_MODEL:
+            self.custom_row.grid()
+        else:
+            self.custom_row.grid_remove()
+
+    def _browse_model_folder(self) -> None:
+        current = self.custom_model_var.get().strip().removeprefix("local-dir:")
+        start = current if current and Path(current).expanduser().is_dir() else str(Path.home())
+        chosen = filedialog.askdirectory(
+            title="Choose a local model folder",
+            initialdir=start,
+            parent=self,
+        )
+        if not chosen:
+            return
+        self.custom_model_var.set(chosen)
+        self.custom_weights_var.set("")
+        self.model_var.set(CUSTOM_MODEL)
+        self._toggle_custom_model()
+
+    def _browse_weights(self) -> None:
+        selected = filedialog.askopenfilename(
+            parent=self,
+            title="Choose model weights",
+            filetypes=[
+                ("Model weights", "*.pt *.bin *.pth *.safetensors *.ckpt"),
+                ("All files", "*.*"),
+            ],
+        )
+        if selected:
+            self.custom_weights_var.set(selected)
+            self.model_var.set(CUSTOM_MODEL)
+            self._toggle_custom_model()
+
+    def _prepare_embedder(self) -> None:
+        if self._fixed_embedder is not None:
+            self.embedder = self._fixed_embedder
+            return
+        choice = resolve_model(
+            self.model_var.get(),
+            self.custom_model_var.get(),
+            self.custom_weights_var.get(),
+        )
+        current = self.embedder
+        if isinstance(current, ClipMatcher) and current.model_id == choice.model_id:
+            current.label = choice.label
+            return
+        self.embedder = ClipMatcher(
+            model_cache_dir(),
+            choice.model_name,
+            choice.pretrained,
+            label=choice.label,
+        )
 
     def _show_help(self) -> None:
         messagebox.showinfo("How matching works", HELP_TEXT, parent=self)

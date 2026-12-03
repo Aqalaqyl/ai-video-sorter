@@ -75,6 +75,20 @@ class SearchTests(unittest.TestCase):
             self.assertGreater(again_by_name["blue.mp4"].score, again_by_name["red.mp4"].score)
             cache.close()
 
+    def test_a_different_model_does_not_reuse_frame_embeddings(self):
+        with tempfile.TemporaryDirectory() as raw:
+            folder = Path(raw)
+            make_color_video(folder / "red.mp4", "red")
+            cache = EmbeddingCache(folder / "embeddings.sqlite")
+            embedder = ColorEmbedder()
+            embedder.model_id = "color-a"
+            search_videos(folder, "red", False, embedder, cache, frame_count=2)
+            calls_after_first = embedder.image_calls
+            embedder.model_id = "color-b"
+            search_videos(folder, "red", False, embedder, cache, frame_count=2)
+            self.assertGreater(embedder.image_calls, calls_after_first)
+            cache.close()
+
     def test_a_folder_with_no_videos_is_empty(self):
         with tempfile.TemporaryDirectory() as raw:
             folder = Path(raw)

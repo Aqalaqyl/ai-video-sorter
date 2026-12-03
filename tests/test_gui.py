@@ -75,6 +75,60 @@ class GuiTests(unittest.TestCase):
                 app.destroy()
                 cache.close()
 
+    def test_a_custom_model_is_shown_and_remembered(self):
+        from video_sorter.gui import App
+        from video_sorter.model import CUSTOM_MODEL, PRESETS
+
+        with tempfile.TemporaryDirectory() as raw:
+            folder = Path(raw)
+            settings = folder / "settings.json"
+            cache = EmbeddingCache(folder / "embeddings.sqlite")
+            app = App(embedder=ColorEmbedder(), cache=cache, settings_file=settings)
+            try:
+                self.assertEqual(app.model_var.get(), PRESETS[0].label)
+                app.update_idletasks()
+                self.assertFalse(app.custom_row.winfo_ismapped())
+                app.model_var.set(CUSTOM_MODEL)
+                app._toggle_custom_model()
+                app.custom_model_var.set("hf-hub:owner/name")
+                app.update_idletasks()
+                self.assertTrue(app.custom_row.winfo_ismapped())
+                app._save_settings()
+                app._prepare_embedder()
+                self.assertIsInstance(app.embedder, ColorEmbedder)
+            finally:
+                app.destroy()
+            again = App(embedder=ColorEmbedder(), cache=cache, settings_file=settings)
+            try:
+                self.assertEqual(again.model_var.get(), CUSTOM_MODEL)
+                self.assertEqual(again.custom_model_var.get(), "hf-hub:owner/name")
+                again.update_idletasks()
+                self.assertTrue(again.custom_row.winfo_ismapped())
+            finally:
+                again.destroy()
+
+            model_dir = folder / "my-model"
+            model_dir.mkdir()
+            app = App(embedder=ColorEmbedder(), cache=cache, settings_file=settings)
+            try:
+                from video_sorter import gui as gui_module
+
+                app.custom_weights_var.set("openai")
+                original = gui_module.filedialog.askdirectory
+                gui_module.filedialog.askdirectory = lambda **_kwargs: str(model_dir)
+                try:
+                    app._browse_model_folder()
+                finally:
+                    gui_module.filedialog.askdirectory = original
+                self.assertEqual(app.model_var.get(), CUSTOM_MODEL)
+                self.assertEqual(app.custom_model_var.get(), str(model_dir))
+                self.assertEqual(app.custom_weights_var.get(), "")
+                app.update_idletasks()
+                self.assertTrue(app.custom_row.winfo_ismapped())
+            finally:
+                app.destroy()
+                cache.close()
+
 
 if __name__ == "__main__":
     unittest.main()

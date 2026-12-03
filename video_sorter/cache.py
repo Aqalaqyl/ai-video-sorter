@@ -11,6 +11,8 @@ from pathlib import Path
 
 import numpy as np
 
+from video_sorter.model import DEFAULT_MODEL_ID
+
 CACHE_VERSION = 1
 
 
@@ -77,22 +79,52 @@ class EmbeddingCache:
         self.path = path
         self._lock = threading.Lock()
         self._conn = sqlite3.connect(path, timeout=30, check_same_thread=False)
-        self._conn.execute(
-            """
-            CREATE TABLE IF NOT EXISTS embeddings (
-                path TEXT NOT NULL,
-                frame_count INTEGER NOT NULL,
-                version INTEGER NOT NULL,
-                mtime_ns INTEGER NOT NULL,
-                size INTEGER NOT NULL,
-                data BLOB NOT NULL,
-                PRIMARY KEY (path, frame_count, version)
+        self._ensure_schema()
+
+    def _ensure_schema(self) -> None:
+        columns = [row[1] for row in self._conn.execute("PRAGMA table_info(embeddings)")]
+        if columns and "model" not in columns:
+            self._conn.execute(
+                """
+                CREATE TABLE embeddings_v2 (
+                    path TEXT NOT NULL,
+                    frame_count INTEGER NOT NULL,
+                    version INTEGER NOT NULL,
+                    model TEXT NOT NULL,
+                    mtime_ns INTEGER NOT NULL,
+                    size INTEGER NOT NULL,
+                    data BLOB NOT NULL,
+                    PRIMARY KEY (path, frame_count, version, model)
+                )
+                """
             )
-            """
-        )
+            self._conn.execute(
+                """
+                INSERT INTO embeddings_v2 (path, frame_count, version, model, mtime_ns, size, data)
+                SELECT path, frame_count, version, ?, mtime_ns, size, data FROM embeddings
+                """,
+                (DEFAULT_MODEL_ID,),
+            )
+            self._conn.execute("DROP TABLE embeddings")
+            self._conn.execute("ALTER TABLE embeddings_v2 RENAME TO embeddings")
+        else:
+            self._conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS embeddings (
+                    path TEXT NOT NULL,
+                    frame_count INTEGER NOT NULL,
+                    version INTEGER NOT NULL,
+                    model TEXT NOT NULL,
+                    mtime_ns INTEGER NOT NULL,
+                    size INTEGER NOT NULL,
+                    data BLOB NOT NULL,
+                    PRIMARY KEY (path, frame_count, version, model)
+                )
+                """
+            )
         self._conn.commit()
 
-    def get(self, path: Path, frame_count: int) -> CachedFrames | None:
+    def get(self, path: Path, frame_count: int, model: str = "") -> CachedFrames | None:
         try:
             stat = path.stat()
         except OSError:
@@ -101,9 +133,9 @@ class EmbeddingCache:
             row = self._conn.execute(
                 """
                 SELECT mtime_ns, size, data FROM embeddings
-                WHERE path = ? AND frame_count = ? AND version = ?
+                WHERE path = ? AND frame_count = ? AND version = ? AND model = ?
                 """,
-                (file_identity(path), frame_count, CACHE_VERSION),
+                (file_identity(path), frame_count, CACHE_VERSION, model),
             ).fetchone()
         if row is None:
             return None
@@ -112,15 +144,15 @@ class EmbeddingCache:
             return None
         return unpack_frames(data)
 
-    def put(self, path: Path, frame_count: int, frames: CachedFrames) -> None:
+    def put(self, path: Path, frame_count: int, frames: CachedFrames, model: str = "") -> None:
         stat = path.stat()
         blob = pack_frames(frames.embeddings, frames.thumbnails)
         with self._lock:
             self._conn.execute(
                 """
-                INSERT INTO embeddings (path, frame_count, version, mtime_ns, size, data)
-                VALUES (?, ?, ?, ?, ?, ?)
-                ON CONFLICT(path, frame_count, version) DO UPDATE SET
+                INSERT INTO embeddings (path, frame_count, version, model, mtime_ns, size, data)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(path, frame_count, version, model) DO UPDATE SET
                     mtime_ns = excluded.mtime_ns,
                     size = excluded.size,
                     data = excluded.data
@@ -129,6 +161,7 @@ class EmbeddingCache:
                     file_identity(path),
                     frame_count,
                     CACHE_VERSION,
+                    model,
                     _mtime_ns(path),
                     stat.st_size,
                     blob,
