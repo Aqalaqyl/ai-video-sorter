@@ -47,8 +47,10 @@ class GuiTests(unittest.TestCase):
                     app.tree.set(iid, "file"): app.tree.set(iid, "move")
                     for iid in app.tree.get_children()
                 }
-                self.assertEqual(rows["red.mp4"], "Yes")
-                self.assertEqual(rows["blue.mp4"], "No")
+                from video_sorter.gui import CHECKED_BOX, UNCHECKED_BOX
+
+                self.assertEqual(rows["red.mp4"], CHECKED_BOX)
+                self.assertEqual(rows["blue.mp4"], UNCHECKED_BOX)
                 percents = {
                     app.tree.set(iid, "file"): app.tree.set(iid, "match")
                     for iid in app.tree.get_children()
