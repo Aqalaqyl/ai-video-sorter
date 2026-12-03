@@ -45,8 +45,8 @@ On Windows: `.venv\Scripts\python -m video_sorter`
 
 1. Choose the folder that contains your videos. Turn on **Include subfolders** if they are nested.
 2. Type what you want to find. Pick **The video is mostly about this**, or **This shows up at least once** if a short appearance is enough.
-3. Click **Find matching videos**. The **Match %** column shows how close each video is. Close matches are checked for you. Click the Move column, or press Space, to change a row. Selecting a row plays a silent preview of every 5th frame.
-4. To watch a video normally, click the preview, double-click its row, or press Enter. Then click **Move checked videos…** and choose the destination folder. The files leave their current folders. **Undo last move** puts that batch back.
+3. Click **Find matching videos**. The **Match %** column shows how close each video is. Close matches are checked for you. Click a box in the **Move** column, or press Space, to change a row. Selecting a row plays a silent preview of every 5th frame.
+4. To watch a video normally, click the preview, double-click its row, or press Enter. Then click **Move checked videos…** and choose the destination folder. Moved videos leave the list, so you can check the next group and move those to a different folder. **Undo last move** puts the last batch back.
 
 The **Vision model** list starts on CLIP ViT-B/32. Pick another listed model, or choose **Custom…** and type any of these:
 

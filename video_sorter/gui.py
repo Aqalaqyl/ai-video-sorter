@@ -33,6 +33,8 @@ PANEL = "#ffffff"
 INK = "#1f2933"
 MUTED = "#52606d"
 ACCENT = "#0b6e4f"
+CHECKED_BOX = "☑"
+UNCHECKED_BOX = "☐"
 
 HELP_TEXT = (
     "Video Sorter looks at several frames from each video and compares them "
@@ -295,7 +297,7 @@ class App(tk.Tk):
         self.tree.heading("match", text="Match %")
         self.tree.heading("file", text="File")
         self.tree.heading("folder", text="Current folder")
-        self.tree.column("move", width=70, anchor="center", stretch=False)
+        self.tree.column("move", width=64, anchor="center", stretch=False)
         self.tree.column("match", width=90, anchor="center", stretch=False)
         self.tree.column("file", width=260, anchor="w", stretch=True)
         self.tree.column("folder", width=240, anchor="w", stretch=True)
@@ -471,12 +473,12 @@ class App(tk.Tk):
         if checked == 1:
             message = (
                 f"Looked at {result.videos_found} videos. 1 video looks like “{result.query}” and is checked. "
-                "Click Yes or No to change one, then choose where to move them."
+                "Click a box to change one, then choose where to move the checked videos."
             )
         elif checked:
             message = (
                 f"Looked at {result.videos_found} videos. {checked} videos look like “{result.query}” and are checked. "
-                "Click Yes or No to change one, then choose where to move them."
+                "Click a box to change one, then choose where to move the checked videos."
             )
         else:
             message = (
@@ -675,7 +677,7 @@ class App(tk.Tk):
             "",
             "end",
             iid=iid,
-            values=("Yes" if checked else "No", label, match.path.name, str(match.path.parent)),
+            values=(_box(checked), label, match.path.name, str(match.path.parent)),
             tags=(_tag_for(match),),
         )
 
@@ -688,12 +690,12 @@ class App(tk.Tk):
     def _checked_items(self) -> list[tuple[str, VideoMatch]]:
         selected = []
         for iid in self.tree.get_children():
-            if self.tree.set(iid, "move") == "Yes" and iid in self.matches:
+            if self.tree.set(iid, "move") == CHECKED_BOX and iid in self.matches:
                 selected.append((iid, self.matches[iid]))
         return selected
 
     def _checked_count(self) -> int:
-        return sum(1 for iid in self.tree.get_children() if self.tree.set(iid, "move") == "Yes")
+        return sum(1 for iid in self.tree.get_children() if self.tree.set(iid, "move") == CHECKED_BOX)
 
     def _update_checked_label(self) -> None:
         total = len(self.tree.get_children())
@@ -706,11 +708,11 @@ class App(tk.Tk):
         if not self.tree.exists(iid):
             return
         current = self.tree.set(iid, "move")
-        self.tree.set(iid, "move", "No" if current == "Yes" else "Yes")
+        self.tree.set(iid, "move", UNCHECKED_BOX if current == CHECKED_BOX else CHECKED_BOX)
         self._update_checked_label()
 
     def _set_all(self, checked: bool) -> None:
-        value = "Yes" if checked else "No"
+        value = _box(checked)
         for iid in self.tree.get_children():
             self.tree.set(iid, "move", value)
         self._update_checked_label()
@@ -724,7 +726,7 @@ class App(tk.Tk):
             if not self.tree.exists(iid):
                 continue
             yes = cutoff is not None and match.error is None and match_percent(match.score) >= cutoff
-            self.tree.set(iid, "move", "Yes" if yes else "No")
+            self.tree.set(iid, "move", _box(yes))
         self._update_checked_label()
 
     def _apply_move_results(self, selected: list[tuple[str, VideoMatch]], results: list[MoveResult]) -> None:
@@ -747,7 +749,13 @@ class App(tk.Tk):
         if moved and not failures:
             folder = history[0][0].destination.parent if history[0][0].destination is not None else ""
             noun = "video" if moved == 1 else "videos"
-            self.status_var.set(f"Moved {moved} {noun} to {folder}. You can undo this.")
+            if self.tree.get_children():
+                self.status_var.set(
+                    f"Moved {moved} {noun} to {folder}. They are off the list. "
+                    "Check more videos to move those somewhere else."
+                )
+            else:
+                self.status_var.set(f"Moved {moved} {noun} to {folder}. The list is clear.")
         elif moved:
             self.status_var.set(f"Moved {moved}. {len(failures)} were left in place.")
             messagebox.showwarning("Some videos were not moved", "\n".join(failures[:8]), parent=self)
@@ -1067,6 +1075,10 @@ class App(tk.Tk):
         except Exception:
             logger.warning("Could not stop the preview", exc_info=True)
         super().destroy()
+
+
+def _box(checked: bool) -> str:
+    return CHECKED_BOX if checked else UNCHECKED_BOX
 
 
 def _tag_for(match: VideoMatch) -> str:
