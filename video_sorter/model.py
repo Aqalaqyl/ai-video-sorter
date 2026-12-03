@@ -38,6 +38,8 @@ class ModelChoice:
     def model_id(self) -> str:
         if self.model_name.startswith(("hf-hub:", "local-dir:")):
             return self.model_name
+        if self.model_name.startswith("gguf:"):
+            return f"{self.model_name}|{self.pretrained}"
         return f"{self.model_name}/{self.pretrained}"
 
 
@@ -82,6 +84,11 @@ def parse_custom_model(model_name: str, weights: str) -> ModelChoice:
         if name == "hf-hub:":
             raise ModelError("Type a Hugging Face model like hf-hub:owner/name.")
         return ModelChoice(name, name, "")
+    from video_sorter.gguf_model import gguf_choice
+
+    gguf = gguf_choice(name, weights)
+    if gguf is not None:
+        return gguf
     if name.startswith("local-dir:"):
         folder = Path(name.removeprefix("local-dir:")).expanduser()
         if not folder.is_dir():
@@ -107,7 +114,7 @@ def parse_custom_model(model_name: str, weights: str) -> ModelChoice:
         )
     weight_path = Path(weights).expanduser()
     looks_like_file = weights.startswith(("~", "/", ".")) or "\\" in weights or weights.lower().endswith(
-        (".pt", ".bin", ".pth", ".safetensors", ".ckpt")
+        (".pt", ".bin", ".pth", ".safetensors", ".ckpt", ".gguf")
     )
     if looks_like_file:
         if not weight_path.is_file():

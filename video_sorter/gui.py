@@ -19,13 +19,8 @@ from PIL import Image, ImageDraw, ImageTk
 
 from video_sorter.cache import EmbeddingCache, file_identity
 from video_sorter.locations import embedding_db_path, model_cache_dir, settings_path
-from video_sorter.model import (
-    CUSTOM_MODEL,
-    PRESETS,
-    ClipMatcher,
-    ModelError,
-    resolve_model,
-)
+from video_sorter.model import CUSTOM_MODEL, PRESETS, ClipMatcher, ModelError, resolve_model
+from video_sorter.gguf_model import GgufMatcher, apply_browse
 from video_sorter.organize import MoveResult, move_videos, undo_moves
 from video_sorter.media import PreviewReader
 from video_sorter.scoring import match_percent, suggested_percent
@@ -44,7 +39,8 @@ HELP_TEXT = (
     "with the description you type. A vision model (CLIP) runs on this computer. "
     "Your videos are not uploaded. Pick a vision model, or choose Custom and "
     "type any OpenCLIP model, a Hugging Face id such as hf-hub:owner/name, "
-    "or browse to a folder of model files.\n\n"
+    "or browse to a folder of model files. For a GGUF model, choose the model "
+    "file and the vision file whose name contains mmproj.\n\n"
     "It can tell visible subjects apart: cooking, sports, animals, weddings, "
     "the beach, and so on. It does not listen to the audio, and a subject that "
     "only appears for a moment is easy to miss unless you choose "
@@ -248,7 +244,7 @@ class App(tk.Tk):
         self.weights_button.grid(row=0, column=5, sticky="e")
         ttk.Label(
             self.custom_row,
-            text="Browse to a model folder, or type ViT-L-14 and openai, or hf-hub:owner/name.",
+            text="Browse to a model folder, a .gguf model plus its mmproj file, ViT-L-14 and openai, or hf-hub:owner/name.",
             style="Hint.TLabel",
         ).grid(row=1, column=0, columnspan=6, sticky="w", pady=(4, 0))
         self.custom_row.grid_remove()
@@ -997,8 +993,9 @@ class App(tk.Tk):
         )
         if not chosen:
             return
-        self.custom_model_var.set(chosen)
-        self.custom_weights_var.set("")
+        model_text, weights_text = apply_browse(self.custom_model_var.get(), self.custom_weights_var.get(), chosen, "folder")
+        self.custom_model_var.set(model_text)
+        self.custom_weights_var.set(weights_text)
         self.model_var.set(CUSTOM_MODEL)
         self._toggle_custom_model()
 
@@ -1007,14 +1004,23 @@ class App(tk.Tk):
             parent=self,
             title="Choose model weights",
             filetypes=[
+                ("GGUF model", "*.gguf"),
                 ("Model weights", "*.pt *.bin *.pth *.safetensors *.ckpt"),
                 ("All files", "*.*"),
             ],
         )
-        if selected:
-            self.custom_weights_var.set(selected)
-            self.model_var.set(CUSTOM_MODEL)
-            self._toggle_custom_model()
+        if not selected:
+            return
+        model_text, weights_text = apply_browse(
+            self.custom_model_var.get(),
+            self.custom_weights_var.get(),
+            selected,
+            "file",
+        )
+        self.custom_model_var.set(model_text)
+        self.custom_weights_var.set(weights_text)
+        self.model_var.set(CUSTOM_MODEL)
+        self._toggle_custom_model()
 
     def _prepare_embedder(self) -> None:
         if self._fixed_embedder is not None:
@@ -1026,8 +1032,20 @@ class App(tk.Tk):
             self.custom_weights_var.get(),
         )
         current = self.embedder
-        if isinstance(current, ClipMatcher) and current.model_id == choice.model_id:
+        closer = getattr(current, "close", None)
+        same_clip = isinstance(current, ClipMatcher) and current.model_id == choice.model_id
+        same_gguf = isinstance(current, GgufMatcher) and current.base_model_id == choice.model_id
+        if same_clip or same_gguf:
             current.label = choice.label
+            return
+        if closer is not None and current is not None:
+            closer()
+        if choice.model_name.startswith("gguf:"):
+            self.embedder = GgufMatcher(
+                choice.model_name.removeprefix("gguf:"),
+                choice.pretrained,
+                label=choice.label,
+            )
             return
         self.embedder = ClipMatcher(
             model_cache_dir(),

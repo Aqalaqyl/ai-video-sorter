@@ -37,6 +37,13 @@ def match_percent(score: float) -> int:
     return max(0, min(100, int(round(ratio * 100))))
 
 
+def score_from_percent(percent: int) -> float:
+    """Map a 0–100 rating back onto the similarity scale used by the list."""
+    bounded = max(0, min(100, int(percent)))
+    span = PERCENT_CEILING - PERCENT_FLOOR
+    return PERCENT_FLOOR + (bounded / 100) * span
+
+
 def match_label(score: float) -> str:
     return f"{match_percent(score)}%"
 
