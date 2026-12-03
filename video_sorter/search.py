@@ -84,15 +84,18 @@ def search_videos(
     if cancelled():
         raise SearchCancelled()
     model_name = getattr(embedder, "label", None) or "the vision model"
-    report(
-        0,
-        0,
-        f"Loading {model_name}. The first time you use a model, it is downloaded and kept on this computer.",
-    )
+    if getattr(embedder, "uses_local_files", False):
+        report(0, 0, f"Loading {model_name}.")
+    else:
+        report(
+            0,
+            0,
+            f"Loading {model_name}. The first time you use a model, it is downloaded and kept on this computer.",
+        )
     embedder.ensure_loaded()
-    model_id = str(getattr(embedder, "model_id", "") or "")
     text_embedding = np.asarray(embedder.embed_query(text), dtype=np.float32)
     text_embedding = text_embedding / max(float(np.linalg.norm(text_embedding)), 1e-8)
+    model_id = str(getattr(embedder, "model_id", "") or "")
 
     matches: list[VideoMatch] = []
     total = len(videos)

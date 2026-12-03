@@ -8,5 +8,6 @@ safetensors
 timm>=1.0.30
 tiktoken
 open-clip-torch==4.2.2
+llama-cpp-python>=0.3.2
 numpy>=1.26
 pillow>=10

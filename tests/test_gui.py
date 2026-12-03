@@ -129,6 +129,86 @@ class GuiTests(unittest.TestCase):
                 app.destroy()
                 cache.close()
 
+    def test_browsing_a_folder_of_gguf_files_fills_both_fields(self):
+        import struct
+
+        from video_sorter.gui import App
+        from video_sorter.model import CUSTOM_MODEL
+
+        def write_gguf(path: Path, architecture: str) -> None:
+            key = b"general.architecture"
+            value = architecture.encode()
+            blob = bytearray(b"GGUF")
+            blob += struct.pack("<I", 3)
+            blob += struct.pack("<Q", 0)
+            blob += struct.pack("<Q", 1)
+            blob += struct.pack("<Q", len(key)) + key
+            blob += struct.pack("<I", 8)
+            blob += struct.pack("<Q", len(value)) + value
+            path.write_bytes(blob)
+
+        with tempfile.TemporaryDirectory() as raw:
+            folder = Path(raw)
+            write_gguf(folder / "demo.gguf", "llama")
+            write_gguf(folder / "mmproj-demo.gguf", "clip")
+            cache = EmbeddingCache(folder / "embeddings.sqlite")
+            app = App(embedder=ColorEmbedder(), cache=cache, settings_file=folder / "settings.json")
+            try:
+                from video_sorter import gui as gui_module
+
+                original = gui_module.filedialog.askdirectory
+                gui_module.filedialog.askdirectory = lambda **_kwargs: str(folder)
+                try:
+                    app._browse_model_folder()
+                finally:
+                    gui_module.filedialog.askdirectory = original
+                self.assertEqual(app.model_var.get(), CUSTOM_MODEL)
+                self.assertEqual(Path(app.custom_model_var.get()).name, "demo.gguf")
+                self.assertEqual(Path(app.custom_weights_var.get()).name, "mmproj-demo.gguf")
+            finally:
+                app.destroy()
+                cache.close()
+
+    def test_browsing_a_folder_of_gguf_files_fills_both_fields(self):
+        import struct
+
+        from video_sorter.gui import App
+        from video_sorter.model import CUSTOM_MODEL
+
+        def write_gguf(path: Path, architecture: str) -> None:
+            key = b"general.architecture"
+            value = architecture.encode()
+            blob = bytearray(b"GGUF")
+            blob += struct.pack("<I", 3)
+            blob += struct.pack("<Q", 0)
+            blob += struct.pack("<Q", 1)
+            blob += struct.pack("<Q", len(key)) + key
+            blob += struct.pack("<I", 8)
+            blob += struct.pack("<Q", len(value)) + value
+            path.write_bytes(blob)
+
+        with tempfile.TemporaryDirectory() as raw:
+            folder = Path(raw)
+            write_gguf(folder / "demo.gguf", "llama")
+            write_gguf(folder / "mmproj-demo.gguf", "clip")
+            cache = EmbeddingCache(folder / "embeddings.sqlite")
+            app = App(embedder=ColorEmbedder(), cache=cache, settings_file=folder / "settings.json")
+            try:
+                from video_sorter import gui as gui_module
+
+                original = gui_module.filedialog.askdirectory
+                gui_module.filedialog.askdirectory = lambda **_kwargs: str(folder)
+                try:
+                    app._browse_model_folder()
+                finally:
+                    gui_module.filedialog.askdirectory = original
+                self.assertEqual(app.model_var.get(), CUSTOM_MODEL)
+                self.assertEqual(Path(app.custom_model_var.get()).name, "demo.gguf")
+                self.assertEqual(Path(app.custom_weights_var.get()).name, "mmproj-demo.gguf")
+            finally:
+                app.destroy()
+                cache.close()
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -53,6 +53,9 @@ The **Vision model** list starts on CLIP ViT-B/32. Pick another listed model, or
 - An OpenCLIP model and its weights tag, such as `ViT-L-14` and `openai`
 - A Hugging Face model, such as `hf-hub:owner/name`
 - A local model folder, using **Browse…** next to Model, or a weight file using **Browse…** next to Weights
+- A GGUF vision model: the model `.gguf` file and the vision file whose name contains `mmproj`. Choose the folder that holds both, or pick each file with **Browse…**
+
+A GGUF model stays on this computer. It looks at each frame and answers with its own rating from 0 to 100, so a search is slower than with the listed CLIP models.
 
 The first time you use a model, it is downloaded and kept on this computer. Saved frames belong to the model that read them, so switching models reads the videos again. The percentage scale is tuned for the default CLIP model. Another model still ranks the videos, but the numbers can sit higher or lower.
 
