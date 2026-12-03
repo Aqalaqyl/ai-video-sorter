@@ -39,6 +39,9 @@ class ModelChoiceTests(unittest.TestCase):
             choice = parse_custom_model(f"local-dir:{raw}", "")
             self.assertTrue(choice.model_id.startswith("local-dir:"))
             self.assertTrue(Path(choice.model_id.removeprefix("local-dir:")).is_dir())
+            plain = parse_custom_model(raw, "openai")
+            self.assertEqual(plain.model_id, f"local-dir:{Path(raw)}")
+            self.assertEqual(plain.pretrained, "")
 
     def test_a_weight_file_is_accepted_and_a_missing_one_is_rejected(self):
         with tempfile.TemporaryDirectory() as raw:

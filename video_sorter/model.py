@@ -89,7 +89,11 @@ def parse_custom_model(model_name: str, weights: str) -> ModelChoice:
         spec = f"local-dir:{folder}"
         return ModelChoice(spec, spec, "")
     direct = Path(name).expanduser()
-    if direct.is_dir() and name.startswith(("/", "~", ".")):
+    try:
+        is_directory = direct.is_dir()
+    except OSError:
+        is_directory = False
+    if is_directory:
         spec = f"local-dir:{direct}"
         return ModelChoice(spec, spec, "")
     if not weights and "/" in name and not name.startswith(("/", "~")) and "\\" not in name:

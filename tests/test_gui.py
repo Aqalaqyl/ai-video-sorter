@@ -106,6 +106,27 @@ class GuiTests(unittest.TestCase):
                 self.assertTrue(again.custom_row.winfo_ismapped())
             finally:
                 again.destroy()
+
+            model_dir = folder / "my-model"
+            model_dir.mkdir()
+            app = App(embedder=ColorEmbedder(), cache=cache, settings_file=settings)
+            try:
+                from video_sorter import gui as gui_module
+
+                app.custom_weights_var.set("openai")
+                original = gui_module.filedialog.askdirectory
+                gui_module.filedialog.askdirectory = lambda **_kwargs: str(model_dir)
+                try:
+                    app._browse_model_folder()
+                finally:
+                    gui_module.filedialog.askdirectory = original
+                self.assertEqual(app.model_var.get(), CUSTOM_MODEL)
+                self.assertEqual(app.custom_model_var.get(), str(model_dir))
+                self.assertEqual(app.custom_weights_var.get(), "")
+                app.update_idletasks()
+                self.assertTrue(app.custom_row.winfo_ismapped())
+            finally:
+                app.destroy()
                 cache.close()
 
 

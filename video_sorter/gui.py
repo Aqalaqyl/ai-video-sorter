@@ -44,7 +44,7 @@ HELP_TEXT = (
     "with the description you type. A vision model (CLIP) runs on this computer. "
     "Your videos are not uploaded. Pick a vision model, or choose Custom and "
     "type any OpenCLIP model, a Hugging Face id such as hf-hub:owner/name, "
-    "or a folder of model files.\n\n"
+    "or browse to a folder of model files.\n\n"
     "It can tell visible subjects apart: cooking, sports, animals, weddings, "
     "the beach, and so on. It does not listen to the audio, and a subject that "
     "only appears for a moment is easy to miss unless you choose "
@@ -235,20 +235,22 @@ class App(tk.Tk):
         self.custom_row = ttk.Frame(step_two)
         self.custom_row.grid(row=5, column=0, sticky="ew", pady=(6, 0))
         self.custom_row.columnconfigure(1, weight=1)
-        self.custom_row.columnconfigure(3, weight=1)
+        self.custom_row.columnconfigure(4, weight=1)
         ttk.Label(self.custom_row, text="Model").grid(row=0, column=0, sticky="w")
         self.custom_model_entry = ttk.Entry(self.custom_row, textvariable=self.custom_model_var)
-        self.custom_model_entry.grid(row=0, column=1, sticky="ew", padx=(8, 12))
-        ttk.Label(self.custom_row, text="Weights").grid(row=0, column=2, sticky="w")
+        self.custom_model_entry.grid(row=0, column=1, sticky="ew", padx=(8, 8))
+        self.model_folder_button = ttk.Button(self.custom_row, text="Browse…", command=self._browse_model_folder)
+        self.model_folder_button.grid(row=0, column=2, sticky="w", padx=(0, 12))
+        ttk.Label(self.custom_row, text="Weights").grid(row=0, column=3, sticky="w")
         self.custom_weights_entry = ttk.Entry(self.custom_row, textvariable=self.custom_weights_var)
-        self.custom_weights_entry.grid(row=0, column=3, sticky="ew", padx=(8, 8))
+        self.custom_weights_entry.grid(row=0, column=4, sticky="ew", padx=(8, 8))
         self.weights_button = ttk.Button(self.custom_row, text="Browse…", command=self._browse_weights)
-        self.weights_button.grid(row=0, column=4, sticky="e")
+        self.weights_button.grid(row=0, column=5, sticky="e")
         ttk.Label(
             self.custom_row,
-            text="Examples: ViT-L-14 and openai, hf-hub:owner/name, or local-dir:/path/to/model",
+            text="Browse to a model folder, or type ViT-L-14 and openai, or hf-hub:owner/name.",
             style="Hint.TLabel",
-        ).grid(row=1, column=0, columnspan=5, sticky="w", pady=(4, 0))
+        ).grid(row=1, column=0, columnspan=6, sticky="w", pady=(4, 0))
         self.custom_row.grid_remove()
 
         actions = ttk.Frame(self, padding=(20, 12, 20, 0))
@@ -900,6 +902,7 @@ class App(tk.Tk):
             self.find_button,
             self.recursive_check,
             self.custom_model_entry,
+            self.model_folder_button,
             self.custom_weights_entry,
             self.weights_button,
         ):
@@ -983,6 +986,21 @@ class App(tk.Tk):
             self.custom_row.grid()
         else:
             self.custom_row.grid_remove()
+
+    def _browse_model_folder(self) -> None:
+        current = self.custom_model_var.get().strip().removeprefix("local-dir:")
+        start = current if current and Path(current).expanduser().is_dir() else str(Path.home())
+        chosen = filedialog.askdirectory(
+            title="Choose a local model folder",
+            initialdir=start,
+            parent=self,
+        )
+        if not chosen:
+            return
+        self.custom_model_var.set(chosen)
+        self.custom_weights_var.set("")
+        self.model_var.set(CUSTOM_MODEL)
+        self._toggle_custom_model()
 
     def _browse_weights(self) -> None:
         selected = filedialog.askopenfilename(

@@ -52,7 +52,7 @@ The **Vision model** list starts on CLIP ViT-B/32. Pick another listed model, or
 
 - An OpenCLIP model and its weights tag, such as `ViT-L-14` and `openai`
 - A Hugging Face model, such as `hf-hub:owner/name`
-- A local model folder, such as `local-dir:/path/to/model`, or browse to a weight file
+- A local model folder, using **Browse…** next to Model, or a weight file using **Browse…** next to Weights
 
 The first time you use a model, it is downloaded and kept on this computer. Saved frames belong to the model that read them, so switching models reads the videos again. The percentage scale is tuned for the default CLIP model. Another model still ranks the videos, but the numbers can sit higher or lower.
 
